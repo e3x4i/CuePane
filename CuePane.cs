@@ -339,7 +339,9 @@ internal sealed class AssistantWindow : Form
     private readonly CheckBox hide = new CheckBox { Text = "Exclude from screen capture", Checked = true, AutoSize = true };
     private readonly CheckBox communications = new CheckBox { Text = "Use communications output", AutoSize = true };
     private readonly Label status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly ComboBox profiles = new ComboBox { Width = 235, MaxLength = 80, DropDownStyle = ComboBoxStyle.DropDown };
+    private readonly TextBox profiles = new TextBox { MaxLength = 80 };
+    private readonly ListBox profileList = new ListBox { Dock = DockStyle.Fill, Sorted = true, Visible = false, IntegralHeight = false, AccessibleName = "Saved profiles" };
+    private readonly Button browseProfiles = new Button { Text = "▾", Dock = DockStyle.Fill, AccessibleName = "Show saved profiles" };
     private readonly Button deleteProfile = new Button { Text = "Delete", AutoSize = false };
     private string pendingDelete;
     private readonly Button saveProfile = new Button { Text = "Save profile", AutoSize = true };
@@ -370,7 +372,9 @@ internal sealed class AssistantWindow : Form
             field.ForeColor = Ink;
             field.BorderStyle = BorderStyle.None;
         }
-        profiles.FlatStyle = FlatStyle.Flat;
+        profileList.BackColor = Surface;
+        profileList.ForeColor = Ink;
+        StyleButton(browseProfiles, false);
         profiles.BackColor = Surface;
         profiles.ForeColor = Ink;
         profiles.Dock = DockStyle.Fill;
@@ -431,7 +435,13 @@ internal sealed class AssistantWindow : Form
         profileBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
         profileBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
         profileBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        profileBar.Controls.Add(profiles, 0, 0);
+        var profilePicker = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+        profilePicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        profilePicker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
+        profilePicker.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        profilePicker.Controls.Add(profiles, 0, 0);
+        profilePicker.Controls.Add(browseProfiles, 1, 0);
+        profileBar.Controls.Add(profilePicker, 0, 0);
         profileBar.Controls.Add(saveProfile, 1, 0);
         profileBar.Controls.Add(deleteProfile, 2, 0);
         settings.Controls.Add(Caption("Profile"), 0, 0);
@@ -442,8 +452,23 @@ internal sealed class AssistantWindow : Form
         settings.Controls.Add(contextLabel, 0, 2);
         settings.SetColumnSpan(contextLabel, 2);
         var contextFrame = FieldFrame(context);
-        settings.Controls.Add(contextFrame, 0, 3);
-        settings.SetColumnSpan(contextFrame, 2);
+        var profileListArea = new Panel { Dock = DockStyle.Fill, Margin = contextFrame.Margin };
+        contextFrame.Margin = Padding.Empty;
+        profileListArea.Controls.Add(contextFrame);
+        profileListArea.Controls.Add(profileList);
+        settings.Controls.Add(profileListArea, 0, 3);
+        settings.SetColumnSpan(profileListArea, 2);
+        browseProfiles.Click += delegate { SetProfileListVisible(!profileList.Visible); };
+        profileList.MouseClick += delegate(object sender, MouseEventArgs e) {
+            if (e.Button == MouseButtons.Left && profileList.IndexFromPoint(e.Location) >= 0) LoadProfile();
+        };
+        profileList.KeyDown += delegate(object sender, KeyEventArgs e) {
+            if (e.KeyCode == Keys.Enter) LoadProfile();
+            else if (e.KeyCode == Keys.Escape) SetProfileListVisible(false);
+            else return;
+            e.SuppressKeyPress = true;
+            profiles.Focus();
+        };
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
         foreach (CheckBox option in new[] { hide, communications }) {
             option.ForeColor = Muted;
@@ -529,6 +554,7 @@ internal sealed class AssistantWindow : Form
             if (show && !animation.Enabled) collapsedHeight = Height;
             if (!show && !animation.Enabled && Height > targetHeight)
                 collapsedHeight += Height - targetHeight;
+            if (!show) SetProfileListVisible(false);
             settingsOpen = show;
             startRow = (int)grid.RowStyles[1].Height;
             startHeight = Height;
@@ -566,7 +592,6 @@ internal sealed class AssistantWindow : Form
             int dark = 1;
             DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
         };
-        profiles.SelectionChangeCommitted += delegate { LoadProfile(); };
         saveProfile.Click += delegate { StoreProfile(); };
         deleteProfile.Click += delegate { DeleteProfile(); };
         profiles.TextChanged += delegate { pendingDelete = null; };
@@ -636,7 +661,7 @@ internal sealed class AssistantWindow : Form
     {
         string name = profiles.Text.Trim();
         string saved = null;
-        foreach (string item in profiles.Items)
+        foreach (string item in profileList.Items)
             if (String.Equals(item, name, StringComparison.OrdinalIgnoreCase)) {
                 saved = item;
                 break;
@@ -667,11 +692,10 @@ internal sealed class AssistantWindow : Form
     private void RefreshProfiles(string name)
     {
         try {
-            profiles.Items.Clear();
+            profileList.Items.Clear();
             if (Directory.Exists(profileDirectory))
                 foreach (string file in Directory.GetFiles(profileDirectory, "*.profile"))
-                    profiles.Items.Add(Path.GetFileNameWithoutExtension(file));
-            profiles.Sorted = true;
+                    profileList.Items.Add(Path.GetFileNameWithoutExtension(file));
             profiles.Text = name;
         } catch (IOException error) {
             status.Text = "Profiles: " + error.Message;
@@ -704,10 +728,26 @@ internal sealed class AssistantWindow : Form
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+
+    private void SetProfileListVisible(bool visible)
+    {
+        profileList.Visible = visible;
+        if (!visible) return;
+        profileList.BringToFront();
+        profileList.SelectedIndex = profileList.FindStringExact(profiles.Text);
+        UseArrowCursor();
+        profileList.Focus();
+    }
+
     private void LoadProfile()
     {
-        string name = profiles.SelectedItem as string;
+        string name = profileList.SelectedItem as string;
         if (name == null) return;
+        SetProfileListVisible(false);
+        profiles.Text = name;
+        profiles.Focus();
         try {
             string file = Path.Combine(profileDirectory, name + ".profile");
             string[] fields = ReadProfileFile(file);
@@ -876,7 +916,8 @@ internal sealed class AssistantWindow : Form
         var current = new CancellationTokenSource();
         session = current;
         CancellationToken stop = current.Token;
-        key.Enabled = context.Enabled = communications.Enabled = profiles.Enabled = saveProfile.Enabled = deleteProfile.Enabled = false;
+        SetProfileListVisible(false);
+        key.Enabled = context.Enabled = communications.Enabled = profiles.Enabled = browseProfiles.Enabled = saveProfile.Enabled = deleteProfile.Enabled = false;
 
         status.Text = "Listening to system audio. Speech is sent to OpenAI after a pause.";
         var recording = Task.Run(() => Loopback.Run(callDevice, stop, wave => {
@@ -903,7 +944,7 @@ internal sealed class AssistantWindow : Form
         while (Volatile.Read(ref requests) > 0) await Task.Delay(25);
         current.Dispose();
         session = null;
-        key.Enabled = context.Enabled = communications.Enabled = profiles.Enabled = saveProfile.Enabled = deleteProfile.Enabled = true;
+        key.Enabled = context.Enabled = communications.Enabled = profiles.Enabled = browseProfiles.Enabled = saveProfile.Enabled = deleteProfile.Enabled = true;
         stopping = false;
 
         if (status.Text == "Stopping…") status.Text = "Listening stopped.";
@@ -1118,6 +1159,22 @@ internal sealed class AssistantWindow : Form
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--verify-inline-profile") {
+            SaveProfileFile(Path.Combine(args[1], "demo.profile"), "test-key", "test-notes");
+            Application.EnableVisualStyles();
+            using (var window = new AssistantWindow(args[1])) {
+                window.Show();
+                window.openSettings();
+                PumpUi(300);
+                window.browseProfiles.PerformClick();
+                if (!window.profileList.Visible ||
+                    GetAncestor(window.profileList.Handle, 2) != window.Handle) return 1;
+                window.profileList.SelectedIndex = window.profileList.FindStringExact("demo");
+                window.LoadProfile();
+                return !window.profileList.Visible && window.profiles.Text == "demo" &&
+                    window.context.Text == "test-notes" ? 0 : 2;
+            }
+        }
         if (args.Length == 2 && args[0] == "--verify-profile") {
             string path = args[1];
             try {

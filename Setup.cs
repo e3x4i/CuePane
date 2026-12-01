@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 internal static class Setup
 {
-    private const string Version = "1.0.0";
+    private const string Version = "1.0.1";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CuePane";
 
     [STAThread]
